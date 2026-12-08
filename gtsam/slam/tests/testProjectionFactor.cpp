@@ -24,6 +24,7 @@
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/geometry/Point3.h>
 #include <gtsam/geometry/Point2.h>
+#include <gtsam/geometry/Rot3.h>
 #include <gtsam/base/TestableAssertions.h>
 #include <CppUnitLite/TestHarness.h>
 
@@ -72,9 +73,9 @@ TEST( GenericProjectionFactor3, Constructor) {
   Key poseKey(X(1));
   Point3 landmark(1.0, 1.0, 1.0);
   Point2 measurement(323.0, 240.0);
-  static Cal3DS2::shared_ptr DK(new Cal3DS2());
-  GenericProjectionFactor3<Cal3DS2> factor(poseKey, landmark, measurement, DK, model, false);
-    
+  Pose3 bTc(Rot3(), Point3(0,0,0));
+  Cal3DS2::shared_ptr DK(new Cal3DS2());
+  GenericProjectionFactor3<Cal3DS2> factor(poseKey, landmark, measurement, bTc, DK, model, false);    
 }
 
 /* ************************************************************************* */
@@ -130,6 +131,20 @@ TEST( ProjectionFactor, Error ) {
   Vector expectedError = Vector2(-3.0, 0.0);
 
   // Verify we get the expected error
+  CHECK(assert_equal(expectedError, actualError, 1e-9));
+}
+
+/* ************************************************************************* */
+TEST( GenericProjectionFactor3, Error ) {
+  Key poseKey(X(1));
+  Point3 landmark(1.0, 1.0, 1.0);
+  Point2 measurement(323.0, 240.0);
+  Pose3 bTc(Rot3(), Point3(0,0,0));
+  Cal3DS2::shared_ptr DK(new Cal3DS2());
+  GenericProjectionFactor3<Cal3DS2> factor(poseKey, landmark, measurement, bTc, DK, model, false);    
+  Pose3 pose(Rot3(), Point3(0,0,-6));
+  Vector2 actualError = factor.evaluateError(pose, {});
+  Vector2 expectedError(-3.0, 0.0);
   CHECK(assert_equal(expectedError, actualError, 1e-9));
 }
 

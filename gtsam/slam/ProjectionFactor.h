@@ -341,7 +341,7 @@ struct traits<GenericProjectionFactor2<CALIBRATION>>
  * 
  * Also called "Resectioning".
  * 
- * This is to measure the camera body transform.
+ * This is to measure the camera body transform, or for 3d localization.
  */
 template <class CALIBRATION>
 class GenericProjectionFactor3
@@ -350,6 +350,7 @@ class GenericProjectionFactor3
  protected:
   Point3 landmark_;  ///< the 3D landmark
   Point2 measured_;  ///< the 2D measurement
+  Pose3 bTc_; // "body to camera": camera offset to robot pose
   std::shared_ptr<CALIBRATION> K_;  ///< shared pointer to calibration object
   bool verboseCheirality_; ///< If true, prints text for Cheirality exceptions (default: false)
 
@@ -364,6 +365,7 @@ class GenericProjectionFactor3
    * @param poseKey           index of the camera
    * @param landmark          3-dimensional point in space
    * @param measured          2-dimensional measurement of point in image
+   * @param bTc               "body to camera": constant camera offset from pose
    * @param K                 shared pointer to the constant calibration
    * @param model             standard deviation of the measurements
    * @param verboseCheirality determines whether exceptions are printed for Cheirality
@@ -372,12 +374,14 @@ class GenericProjectionFactor3
     Key poseKey,
     const Point3& landmark,
     const Point2& measured,
+    const Pose3& bTc,
     const std::shared_ptr<CALIBRATION>& K,
     const SharedNoiseModel& model,
     bool verboseCheirality = false)
       : Base(model, poseKey),
       landmark_(landmark),
       measured_(measured),
+      bTc_(bTc),
       K_(K),
       verboseCheirality_(verboseCheirality) {}
 
@@ -405,6 +409,7 @@ class GenericProjectionFactor3
     Base::print(s, keyFormatter);
     traits<Point2>::Print(measured_);
     traits<Point3>::Print(landmark_);
+    traits<Pose3>::Print(bTc_);
   }
       
   bool equals(const NonlinearFactor& p, double tol = 1e-9) const override {
@@ -412,22 +417,33 @@ class GenericProjectionFactor3
     return e && Base::equals(p, tol) &&
            traits<Point3>::Equals(this->landmark_, e->landmark_, tol) &&
            traits<Point2>::Equals(this->measured_, e->measured_, tol) &&
+           traits<Pose3>::Equals(this->bTc_, e->bTc_, tol) &&
            this->K_->equals(*e->K_, tol);
   }
 
   /** h(x)-z */
-  Vector2 evaluateError(const Pose3& pose3,
-                        OptionalMatrixType Dpose) const override {
+  Vector2 evaluateError(const Pose3& wTb, OptionalMatrixType HwTb) const override {
     try {
-      PinholeCamera<CALIBRATION> camera(pose3, *K_);
-      return camera.project(landmark_, Dpose, {}, {}) - measured_;
+      Matrix66 H0;
+      Pose3 wTc = wTb.compose(bTc_, HwTb ? &H0 : nullptr);
+      PinholeCamera<CALIBRATION> camera(wTc, *K_);
+      if (HwTb) {
+        Matrix26 H1;
+        Point2 result = camera.project(landmark_, H1, {}, {}) - measured_;
+        *HwTb = H1 * H0;
+        return result;
+      } else {
+        return camera.project(landmark_, {}, {}, {}) - measured_;
+      }
+
     } catch (CheiralityException& e) {
-      if (Dpose) *Dpose = Matrix::Zero(2, 6);
+      if (HwTb) *HwTb = Matrix::Zero(2, 6);
       if (verboseCheirality_)
-        std::cout << e.what() << ": Landmark: "
-                << landmark_ << " is behind camera: "
-                << pose3 << " for camera key: "
-                << DefaultKeyFormatter(this->key1())
+        std::cout << e.what()
+                << ": landmark: " << landmark_
+                << " is behind body: " << wTb
+                << " for offset: " << bTc_
+                << " for key: "<< DefaultKeyFormatter(this->key1())
                 << std::endl;
     }
     // return a large error

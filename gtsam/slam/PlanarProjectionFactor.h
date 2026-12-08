@@ -132,7 +132,7 @@ namespace gtsam {
             const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
             std::cout << s << "PlanarProjectionFactor1("
                 << keyFormatter(this->key<1>()) << ")\n";
-            std::cout << "  measured: " << measured_ << "\n";
+            std::cout << "  measured: (" << measured_.x() << ", " << measured_.y() << ")\n";
             this->noiseModel_->print("  noise model: ");
         }
 
@@ -202,10 +202,10 @@ namespace gtsam {
         void print(
             const std::string& s = "",
             const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
-            std::cout << s << "PlanarProjectionFactor1("
+            std::cout << s << "PlanarProjectionFactor2("
                 << keyFormatter(this->key<1>()) << ", "
                 << keyFormatter(this->key<2>()) << ")\n";
-            std::cout << "  measured: " << measured_ << "\n";
+            std::cout << "  measured: (" << measured_.x() << ", " << measured_.y() << ")\n";
             this->noiseModel_->print("  noise model: ");
         }
 
@@ -279,11 +279,11 @@ namespace gtsam {
         void print(
             const std::string& s = "",
             const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
-            std::cout << s << "PlanarProjectionFactor1("
+            std::cout << s << "PlanarProjectionFactor3("
                 << keyFormatter(this->key<1>()) << ", "
                 << keyFormatter(this->key<2>()) << ", "
                 << keyFormatter(this->key<3>()) << ")\n";
-            std::cout << "  measured: " << measured_ << "\n";
+            std::cout << "  measured: (" << measured_.x() << ", " << measured_.y() << ")\n";
             this->noiseModel_->print("  noise model: ");
         }
 
