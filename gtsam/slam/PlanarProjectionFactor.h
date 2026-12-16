@@ -28,6 +28,7 @@
 #include <gtsam/base/Lie.h>
 #include <gtsam/base/Testable.h>
 #include <gtsam/geometry/Cal3DS2.h>
+#include <gtsam/geometry/CalibratedCamera.h>
 #include <gtsam/geometry/PinholeCamera.h>
 #include <gtsam/geometry/Point3.h>
 #include <gtsam/geometry/Pose2.h>
@@ -328,5 +329,98 @@ namespace gtsam {
     template<>
     struct traits<PlanarProjectionFactor3> :
         public Testable<PlanarProjectionFactor3> {};
+
+   /**
+     * @class PlanarProjectionFactor4
+     * @brief One variable: the pose.
+     * Landmark and camera offset are constant.
+     * Uses CalibratedCamera, so measurements should be normalized.
+     * This is intended for fast localization within a known map.
+     */
+    class PlanarProjectionFactor4 : public NoiseModelFactorN<Pose2> {
+    public:
+        typedef NoiseModelFactorN<Pose2> Base;
+        using Base::evaluateError;
+        PlanarProjectionFactor4() {}
+
+        ~PlanarProjectionFactor4() override {}
+
+        /// @return a deep copy of this factor
+        NonlinearFactor::shared_ptr clone() const override {
+            return std::static_pointer_cast<NonlinearFactor>(
+                NonlinearFactor::shared_ptr(new PlanarProjectionFactor4(*this)));
+        }
+
+        void print(
+            const std::string& s = "",
+            const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
+            std::cout << s << "PlanarProjectionFactor4("
+                << keyFormatter(this->key<1>()) << ")\n";
+            std::cout << "  measured: (" << measured_.x() << ", " << measured_.y() << ")\n";
+            this->noiseModel_->print("  noise model: ");
+        }
+
+        /**
+         * @brief constructor for known landmark, offset, and calibration
+         * @param poseKey index of the robot pose2 in the z=0 plane
+         * @param landmark point3 in the world
+         * @param measured corresponding point2 in the camera frame, normalized
+         * @param bTc "body to camera": constant camera offset from pose
+         * @param model stddev of the measurements
+         */
+        PlanarProjectionFactor4(
+            Key poseKey,
+            const Point3& landmark,
+            const Point2& measured,
+            const Pose3& bTc,
+            const SharedNoiseModel& model = {})
+            : NoiseModelFactorN<Pose2>(model, poseKey),
+            measured_(measured),
+            landmark_(landmark),
+            bTc_(bTc) {}
+
+        /**
+         * @param wTb "world to body": estimated pose2
+         * @param HwTb jacobian
+         */
+        Vector evaluateError(const Pose2& wTb, OptionalMatrixType HwTb) const override {
+            return predict(wTb, HwTb) - measured_;
+        }
+
+        /**
+         * Predict the projection of the landmark in camera pixels.
+         *
+         * @param wTb "world to body": planar pose2 of vehicle body frame in world frame
+         * @param HwTb jacobian
+         */
+        Point2 predict(const Pose2& wTb, OptionalJacobian<2, 3> HwTb) const {
+            try {
+                if (HwTb) {
+                    Matrix63 Hp; // 6x3
+                    Matrix66 H0; // 6x6
+                    Pose3 wTc = Pose3::FromPose2(wTb, &Hp).compose(bTc_, &H0);
+                    Matrix26 Dpose;
+                    Point2 result = CalibratedCamera(wTc).project2(landmark_, Dpose, {});
+                    *HwTb = Dpose * H0 * Hp;
+                    return result;
+                } else {
+                    Pose3 wTc = Pose3::FromPose2(wTb, {}).compose(bTc_, {});
+                    return CalibratedCamera(wTc).project2(landmark_, {}, {});
+                }
+            } catch (CheiralityException& e) {
+                if (HwTb) HwTb->setZero();
+                return Point2(-3.0, -3.0);
+            }
+        }
+
+    private:
+        Point2 measured_; // pixel measurement
+        Point3 landmark_; // landmark
+        Pose3 bTc_; // "body to camera": camera offset to robot pose
+    };
+
+    template<>
+    struct traits<PlanarProjectionFactor4> :
+        public Testable<PlanarProjectionFactor4> {};        
 
 } // namespace gtsam
