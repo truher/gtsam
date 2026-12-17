@@ -348,12 +348,28 @@ class NoiseModelFactorT
           std::to_string(noiseModel->dim()) + " instead of " +
           std::to_string(b.size()) + ".");
     }
-    if (b.size() != M || jacobians.size() != Dimensions::arity ||
-        !internal::dimensionsMatch<Dimensions>(
-            jacobians, std::make_index_sequence<Dimensions::arity>{})) {
+    if (b.size() != M) {
       throw std::invalid_argument(
-          "NoiseModelFactorT::linearize: error or Jacobian dimension "
-          "mismatch");
+        "NoiseModelFactorT::linearize: error dimension mismatch. b: "
+        + std::to_string(b.size()) + " M: " +std::to_string(M));
+    }
+    if (jacobians.size() != Dimensions::arity) {
+      throw std::invalid_argument(
+        "NoiseModelFactorT::linearize: Jacobian dimension mismatch. J: "
+        + std::to_string(jacobians.size()) + " arity: "
+        + std::to_string(Dimensions::arity));
+    }
+    if (!internal::dimensionsMatch<Dimensions>(
+            jacobians, std::make_index_sequence<Dimensions::arity>{})) {
+      std::cout << "\nJacobian mismatch: " << std::endl;
+      std::cout << "M: " << M << std::endl;
+      std::cout << "arity: " << Dimensions::arity << std::endl;
+      for (auto j : jacobians) {
+        std::cout << "rows: " << j.rows()
+          << " cols: " << j.cols() << std::endl;
+      }
+      throw std::invalid_argument(
+        "NoiseModelFactorT::linearize: Jacobian dimension mismatch.");
     }
 
     if (noiseModel) {

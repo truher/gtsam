@@ -94,10 +94,10 @@ namespace gtsam {
             } catch (CheiralityException& e) {
                 // Avoid spamming stdout
                 // std::cout << "****** CHIRALITY EXCEPTION ******\n";
-                if (Hlandmark) Hlandmark->setZero();
-                if (HwTb) HwTb->setZero();
-                if (HbTc) HbTc->setZero();
-                if (Hcalib) Hcalib->setZero();
+                if (Hlandmark) *Hlandmark = Matrix::Zero(2, 3);
+                if (HwTb) *HwTb = Matrix::Zero(2, 3);
+                if (HbTc) *HbTc = Matrix::Zero(2, 6);
+                if (Hcalib) *Hcalib = Matrix::Zero(2, 9);
                 // return a prediction far out of frame
                 return Point2(-1.0 * calib.px(), -1.0 * calib.py());
             }
@@ -391,7 +391,7 @@ namespace gtsam {
          * Predict the projection of the landmark in camera pixels.
          *
          * @param wTb "world to body": planar pose2 of vehicle body frame in world frame
-         * @param HwTb jacobian
+         * @param HwTb jacobian, 2x3
          */
         Point2 predict(const Pose2& wTb, OptionalJacobian<2, 3> HwTb) const {
             try {
@@ -408,7 +408,7 @@ namespace gtsam {
                     return CalibratedCamera(wTc).project2(landmark_, {}, {});
                 }
             } catch (CheiralityException& e) {
-                if (HwTb) HwTb->setZero();
+                if (HwTb) *HwTb = Matrix::Zero(2, 3);
                 return Point2(-3.0, -3.0);
             }
         }

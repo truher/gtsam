@@ -554,7 +554,12 @@ class GenericProjectionFactor4
            traits<Pose3>::Equals(this->bTc_, e->bTc_, tol);
   }
 
-  /** h(x)-z */
+  /**
+   * h(x)-z
+   * 
+   * @param wTb  world to body pose
+   * @param HwTb jacobian of measurement to wTb, 2x6
+  */
   Vector2 evaluateError(const Pose3& wTb, OptionalMatrixType HwTb) const override {
     try {
       if (HwTb) {
@@ -568,9 +573,8 @@ class GenericProjectionFactor4
         Pose3 wTc = wTb.compose(bTc_, {});
         return CalibratedCamera(wTc).project(landmark_, {}, {}) - measured_;
       }
-
     } catch (CheiralityException& e) {
-      if (HwTb) HwTb->setZero();
+      if (HwTb) *HwTb = Matrix::Zero(2, 6);
       if (verboseCheirality_)
         std::cout << e.what()
                 << ": landmark: " << landmark_
