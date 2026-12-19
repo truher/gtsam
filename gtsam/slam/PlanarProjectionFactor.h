@@ -187,7 +187,7 @@ namespace gtsam {
         : public PlanarProjectionFactorBase,
           public NoiseModelFactorT<Vector2, Pose2, Point3> {
     public:
-        typedef NoiseModelFactorT<Vector2, Pose2, Point3> Base;
+        using Base = NoiseModelFactorT<Vector2, Pose2, Point3>;
         using Base::evaluateError;
 
         PlanarProjectionFactor2() {}
@@ -264,7 +264,7 @@ namespace gtsam {
         : public PlanarProjectionFactorBase,
           public NoiseModelFactorT<Vector2, Pose2, Pose3, Cal3DS2> {
     public:
-        typedef NoiseModelFactorT<Vector2, Pose2, Pose3, Cal3DS2> Base;
+        using Base = NoiseModelFactorT<Vector2, Pose2, Pose3, Cal3DS2>;
         using Base::evaluateError;
 
         PlanarProjectionFactor3() {}
@@ -337,9 +337,9 @@ namespace gtsam {
      * Uses CalibratedCamera, so measurements should be normalized.
      * This is intended for fast localization within a known map.
      */
-    class PlanarProjectionFactor4 : public NoiseModelFactorN<Pose2> {
+    class PlanarProjectionFactor4 : public NoiseModelFactorT<Vector2, Pose2> {
     public:
-        typedef NoiseModelFactorN<Pose2> Base;
+        using Base = NoiseModelFactorT<Vector2, Pose2>;
         using Base::evaluateError;
         PlanarProjectionFactor4() {}
 
@@ -374,7 +374,7 @@ namespace gtsam {
             const Point2& measured,
             const Pose3& bTc,
             const SharedNoiseModel& model = {})
-            : NoiseModelFactorN<Pose2>(model, poseKey),
+            : Base(model, poseKey),
             measured_(measured),
             landmark_(landmark),
             bTc_(bTc) {}
@@ -383,7 +383,7 @@ namespace gtsam {
          * @param wTb "world to body": estimated pose2
          * @param HwTb jacobian
          */
-        Vector evaluateError(const Pose2& wTb, OptionalMatrixType HwTb) const override {
+        Vector2 evaluateError(const Pose2& wTb, OptionalMatrixType HwTb) const override {
             return predict(wTb, HwTb) - measured_;
         }
 
