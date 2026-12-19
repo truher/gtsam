@@ -316,6 +316,97 @@ struct traits<PreintegratedAhrsMeasurements>
 template <class PIM>
 struct traits<AHRSFactorT<PIM>> : public Testable<AHRSFactorT<PIM>> {};
 
+
+class GTSAM_EXPORT AHRSPose3Factor
+    : public NoiseModelFactorT<Vector3, Pose3, Pose3, Vector3> {
+  using This = AHRSPose3Factor;
+  using Base = NoiseModelFactorT<Vector3, Pose3, Pose3, Vector3>;
+
+  PreintegratedAhrsMeasurements pim_;
+
+ public:
+  using Base::evaluateError;
+
+  AHRSPose3Factor() {}
+
+  /**
+   * @param pose_i previous Pose3 key
+   * @param pose_j current Pose3 key
+   * @param bias   previous Vector3 bias key
+   * @param pim    preintegrated measurements
+   */
+  AHRSPose3Factor(Key pose_i, Key pose_j, Key bias, const PreintegratedAhrsMeasurements& pim)
+    : Base(noiseModel::Gaussian::Covariance(pim.preintMeasCov()), pose_i, pose_j, bias),
+      pim_(pim) {}
+
+  ~AHRSPose3Factor() override = default;
+
+  gtsam::NonlinearFactor::shared_ptr clone() const override {
+    return std::make_shared<This>(*this);
+  }
+
+  void print(const std::string& s, const KeyFormatter& keyFormatter =
+                                       DefaultKeyFormatter) const override {
+    std::cout << s << "AHRSPose3Factor("
+        << keyFormatter(this->template key<1>()) << ","
+        << keyFormatter(this->template key<2>()) << ","
+        << keyFormatter(this->template key<3>()) << ")\n";
+    pim_.print("  preintegrated measurements:");
+    this->noiseModel_->print("  noise model: ");
+  }
+
+
+  bool equals(const NonlinearFactor& other, double tol = 1e-9) const override {
+    const auto* expected = dynamic_cast<const This*>(&other);
+    return expected != nullptr && Base::equals(*expected, tol) &&
+           pim_.equals(expected->pim_, tol);
+  }
+
+  const PreintegratedAhrsMeasurements& preintegratedMeasurements() const {
+    return pim_;
+  }
+
+  /**
+   * @param pose_i previous pose 
+   * @param pose_j current pose 
+   * @param bias   current gyroscope bias estimate
+   * @param H1     optional 3x6 Jacobian wrt Ri
+   * @param H2     optional 3x6 Jacobian wrt Rj
+   * @param H3     optional 3x3 Jacobian wrt bias
+   */
+  Vector3 evaluateError(const Pose3& pose_i, const Pose3& pose_j, const Vector3& bias,
+                        OptionalMatrixType H1, OptionalMatrixType H2,
+                        OptionalMatrixType H3) const override {
+
+    const Rot3 Ri = pose_i.rotation();
+    const Rot3 Rj = pose_j.rotation();
+
+    Matrix3 D_predict_Ri, D_predict_bias;
+    const Rot3 predictedRj = internal::predictAhrs(
+        pim_, Ri, bias, H1 ? &D_predict_Ri : nullptr,
+        H3 ? &D_predict_bias : nullptr);
+
+    Matrix3 D_error_Rj, D_error_predict;
+    const Vector3 error = Rj.logmap(
+        predictedRj, H2 ? &D_error_Rj : nullptr,
+        H1 || H3 ? &D_error_predict : nullptr);
+
+    if (H1) {
+      *H1 = Matrix::Zero(3, 6);
+      H1->block<3,3>(0,0) = D_error_predict * D_predict_Ri;
+    }
+    if (H2) {
+      *H2 = Matrix::Zero(3, 6);
+      H2->block<3,3>(0,0) = D_error_Rj;
+    }
+    if (H3) {
+      *H3 = D_error_predict * D_predict_bias;
+    }
+    return error;                        
+  }
+};
+
+
 }  // namespace gtsam
 
 #if GTSAM_ENABLE_BOOST_SERIALIZATION
