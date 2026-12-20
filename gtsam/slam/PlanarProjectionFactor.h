@@ -421,6 +421,118 @@ namespace gtsam {
 
     template<>
     struct traits<PlanarProjectionFactor4> :
-        public Testable<PlanarProjectionFactor4> {};        
+        public Testable<PlanarProjectionFactor4> {};
+
+  /**
+     * @class PlanarProjectionFactor5
+     * @brief Two variables: poses which bracket the measurement.
+     * Landmark and camera offset are constant.
+     * Uses CalibratedCamera, so measurements should be normalized.
+     * Interpolates between the two poses, using alpha [0,1].
+     * This is intended for fast localization within a known map, using
+     * a rolling-shutter camera.
+     */
+    class PlanarProjectionFactor5 : public NoiseModelFactorT<Vector2, Pose2, Pose2> {
+    public:
+        using Base = NoiseModelFactorT<Vector2, Pose2, Pose2>;
+        using Base::evaluateError;
+        PlanarProjectionFactor5() {}
+
+        ~PlanarProjectionFactor5() override {}
+
+        /// @return a deep copy of this factor
+        NonlinearFactor::shared_ptr clone() const override {
+            return std::static_pointer_cast<NonlinearFactor>(
+                NonlinearFactor::shared_ptr(new PlanarProjectionFactor5(*this)));
+        }
+
+        void print(
+            const std::string& s = "",
+            const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
+            std::cout << s << "PlanarProjectionFactor5("
+                << keyFormatter(this->key<1>()) << ", "
+                << keyFormatter(this->key<2>()) << ", alpha="
+                << alpha_ << ")\n";
+            std::cout << "  measured: (" << measured_.x() << ", " << measured_.y() << ")\n";
+            this->noiseModel_->print("  noise model: ");
+        }
+
+        /**
+         * @brief constructor for known landmark, offset, and calibration
+         * @param poseKey_a index of the first robot pose2 in the z=0 plane
+         * @param poseKey_b index of the second robot pose2 in the z=0 plane
+         * @param alpha interpolation parameter
+         * @param landmark point3 in the world
+         * @param measured corresponding point2 in the camera frame, normalized
+         * @param bTc "body to camera": constant camera offset from pose
+         * @param model stddev of the measurements
+         */
+        PlanarProjectionFactor5(
+            Key poseKey_a,
+            Key poseKey_b,
+            double alpha,
+            const Point3& landmark,
+            const Point2& measured,
+            const Pose3& bTc,
+            const SharedNoiseModel& model = {})
+            : Base(model, poseKey_a, poseKey_b),
+            alpha_(alpha),
+            landmark_(landmark),
+            measured_(measured),
+            bTc_(bTc) {}
+
+        /**
+         * @param wTb "world to body": estimated pose2
+         * @param HwTb jacobian
+         */
+        Vector2 evaluateError(const Pose2& wTb_a, const Pose2& wTb_b,
+            OptionalMatrixType HwTb_a, OptionalMatrixType HwTb_b) const override {
+            return predict(wTb_a, wTb_b, HwTb_a, HwTb_b) - measured_;
+        }
+
+        /**
+         * Predict the projection of the landmark in camera pixels.
+         *
+         * @param wTb_a  "world to body": first planar pose2 of vehicle body frame in world frame
+         * @param wTb_b  "world to body": second planar pose2 of vehicle body frame in world frame
+         * @param HwTb_a jacobian, 2x3
+         * @param HwTb_b jacobian, 2x3
+         */
+        Point2 predict(const Pose2& wTb_a, const Pose2& wTb_b,
+            OptionalJacobian<2, 3> HwTb_a, OptionalJacobian<2, 3> HwTb_b) const {
+            try {
+                Matrix33 Hi_a;
+                Matrix33 Hi_b;
+                Pose2 wTb = interpolate<Pose2>(wTb_a, wTb_b, alpha_, Hi_a, Hi_b);
+                if (HwTb_a || HwTb_b) {
+                    Matrix63 Hp;
+                    Matrix66 HbTc;
+                    Pose3 wTc = Pose3::FromPose2(wTb, &Hp).compose(bTc_, &HbTc);
+                    Matrix26 Dpose;
+                    Point2 result = CalibratedCamera(wTc).project2(landmark_, Dpose, {});
+                    if (HwTb_a) *HwTb_a = Dpose * HbTc * Hp * Hi_a;
+                    if (HwTb_b) *HwTb_b = Dpose * HbTc * Hp * Hi_b;
+                    return result;
+                } else {
+                    Pose3 wTc = Pose3::FromPose2(wTb, {}).compose(bTc_, {});
+                    return CalibratedCamera(wTc).project2(landmark_, {}, {});
+                }
+            } catch (CheiralityException& e) {
+                if (HwTb_a) *HwTb_a = Matrix::Zero(2, 3);
+                if (HwTb_b) *HwTb_b = Matrix::Zero(2, 3);
+                return Point2(-3.0, -3.0);
+            }
+        }
+
+    private:
+        double alpha_; // interpolation parameter [0, 1]
+        Point3 landmark_; // landmark
+        Point2 measured_; // pixel measurement
+        Pose3 bTc_; // "body to camera": camera offset to robot pose
+    };
+
+    template<>
+    struct traits<PlanarProjectionFactor5> :
+        public Testable<PlanarProjectionFactor5> {};
 
 } // namespace gtsam

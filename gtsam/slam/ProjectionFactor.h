@@ -590,22 +590,151 @@ class GenericProjectionFactor4
   inline const Point3 landmark() const { return landmark_; }
 
   inline const Point2 measured() const { return measured_; }
-
- private:
-#if GTSAM_ENABLE_BOOST_SERIALIZATION
-  friend class boost::serialization::access;
-  template <class Archive>
-  void serialize(Archive& ar, const unsigned int /*version*/) {
-    // NoiseModelFactor2 instead of NoiseModelFactorN for backward compatibility
-    ar & boost::serialization::make_nvp(
-        "NoiseModelFactor2", boost::serialization::base_object<Base>(*this));
-    ar & BOOST_SERIALIZATION_NVP(measured_)
-    ar & BOOST_SERIALIZATION_NVP(landmark_);
-  }
-#endif
 };
 template <>
 struct traits<GenericProjectionFactor4>
     : Testable<GenericProjectionFactor4> {};
+
+    
+/**
+ * Projection factor with two free poses, using CalibratedCamera.
+ * 
+ * Landmarks and calibration are fixed.
+ * 
+ * Interpolates between the two poses, using alpha [0,1].
+ * 
+ * Also called "Resectioning".
+ * 
+ * This is to measure the camera body transform, or for fast 3d localization,
+ * using a rolling-shutter camera.
+ */
+class GenericProjectionFactor5
+    : public NoiseModelFactorT<Vector2, Pose3, Pose3> {
+
+ protected:
+  double alpha_; ///< interpolation parameter [0, 1]
+  Point3 landmark_;  ///< the 3D landmark
+  Point2 measured_;  ///< the 2D measurement
+  Pose3 bTc_; // "body to camera": camera offset to robot pose
+  bool verboseCheirality_; ///< If true, prints text for Cheirality exceptions (default: false)
+
+
+ public:
+  typedef GenericProjectionFactor5 This;
+  typedef NoiseModelFactorT<Vector2, Pose3, Pose3> Base; 
+  typedef std::shared_ptr<This> shared_ptr;
+
+
+  /**
+   * @param poseKey_a         index of the first camera
+   * @param poseKey_b         index of the second camera
+   * @param landmark          3-dimensional point in space
+   * @param measured          2-dimensional measurement of point in image
+   * @param bTc               "body to camera": constant camera offset from pose
+   * @param model             standard deviation of the measurements
+   * @param verboseCheirality determines whether exceptions are printed for Cheirality
+   */
+  GenericProjectionFactor5(
+    Key poseKey_a,
+    Key poseKey_b,
+    double alpha,
+    const Point3& landmark,
+    const Point2& measured,
+    const Pose3& bTc,
+    const SharedNoiseModel& model,
+    bool verboseCheirality = false)
+      : Base(model, poseKey_a, poseKey_b),
+      alpha_(alpha),
+      landmark_(landmark),
+      measured_(measured),
+      bTc_(bTc),
+      verboseCheirality_(verboseCheirality) {}
+
+  GenericProjectionFactor5()
+      : landmark_(0.0, 0.0, 0.0),
+      measured_(0.0, 0.0),
+      verboseCheirality_(false) {}  ///< default constructor
+
+  ~GenericProjectionFactor5() override {}  ///< destructor
+
+  /// @return a deep copy of this factor
+  gtsam::NonlinearFactor::shared_ptr clone() const override {
+    return std::static_pointer_cast<gtsam::NonlinearFactor>(
+        gtsam::NonlinearFactor::shared_ptr(new This(*this)));
+  }
+
+  /**
+   * @param s optional string naming the factor
+   * @param keyFormatter optional formatter useful for printing Symbols
+   */
+  void print(
+      const std::string& s = "GenericProjectionFactor5",
+      const KeyFormatter& keyFormatter = DefaultKeyFormatter) const override {
+    std::cout << s << ", z = ";
+    Base::print(s, keyFormatter);
+    std::cout << "alpha = " + std::to_string(alpha_) << std::endl;
+    traits<Point2>::Print(measured_);
+    traits<Point3>::Print(landmark_);
+    traits<Pose3>::Print(bTc_);
+  }
+      
+  bool equals(const NonlinearFactor& p, double tol = 1e-9) const override {
+    const This* e = dynamic_cast<const This*>(&p);
+    return e && Base::equals(p, tol) &&
+           this->alpha_ == e->alpha_ &&
+           traits<Point3>::Equals(this->landmark_, e->landmark_, tol) &&
+           traits<Point2>::Equals(this->measured_, e->measured_, tol) &&
+           traits<Pose3>::Equals(this->bTc_, e->bTc_, tol);
+  }
+
+  /**
+   * h(x)-z
+   * 
+   * @param wTb  world to body pose
+   * @param HwTb jacobian of measurement to wTb, 2x6
+  */
+  Vector2 evaluateError(const Pose3& wTb_a, const Pose3& wTb_b,
+    OptionalMatrixType HwTb_a, OptionalMatrixType HwTb_b) const override {
+    try {
+      Matrix66 Hi_a;
+      Matrix66 Hi_b;
+      Pose3 wTb = interpolate<Pose3>(wTb_a, wTb_b, alpha_, Hi_a, Hi_b);
+      if (HwTb_a || HwTb_b) {
+        Matrix66 HbTc;
+        Pose3 wTc = wTb.compose(bTc_, &HbTc);
+        Matrix26 Dpose;
+        Point2 result = CalibratedCamera(wTc).project(landmark_, Dpose, {}) - measured_;
+        if (HwTb_a) *HwTb_a = Dpose * HbTc * Hi_a;
+        if (HwTb_b) *HwTb_b = Dpose * HbTc * Hi_b;
+        return result;
+      } else {
+        Pose3 wTc = wTb.compose(bTc_, {});
+        return CalibratedCamera(wTc).project(landmark_, {}, {}) - measured_;
+      }
+    } catch (CheiralityException& e) {
+      if (HwTb_a) *HwTb_a = Matrix::Zero(2, 6);
+      if (HwTb_b) *HwTb_b = Matrix::Zero(2, 6);
+      if (verboseCheirality_)
+        std::cout << e.what()
+                << ": landmark: " << landmark_
+                << " is behind body a: " << wTb_a
+                << " and body b: " << wTb_b
+                << " for alpha: " << std::to_string(alpha_)                
+                << " for offset: " << bTc_
+                << " for key a: "<< DefaultKeyFormatter(this->key1())
+                << " for key b: "<< DefaultKeyFormatter(this->key2())
+                << std::endl;
+    }
+    // return a large error
+    return Vector2::Constant(-3.0);
+  }
+
+  inline const Point3 landmark() const { return landmark_; }
+
+  inline const Point2 measured() const { return measured_; }
+};
+template <>
+struct traits<GenericProjectionFactor5>
+    : Testable<GenericProjectionFactor5> {};
 
 } // \ namespace gtsam
